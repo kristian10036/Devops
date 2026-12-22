@@ -1,0 +1,41 @@
+name: Build and publish Docker image
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build app and Docker image
+        run: docker build -t hello-devops:ci .
+
+      - name: Check the HTTP response
+        run: |
+          docker run --detach --init --name hello-smoke -p 127.0.0.1:8080:8080 hello-devops:ci
+          trap 'docker rm --force hello-smoke >/dev/null' EXIT
+          body=$(curl --fail --silent --show-error --retry 5 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8080/)
+          printf '%s\n' "$body"
+          test "$body" = 'Hello, DevOps!'
+
+      - name: Publish to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag hello-devops:ci "$image:$GITHUB_SHA"
+          docker tag hello-devops:ci "$image:latest"
+          docker push "$image:$GITHUB_SHA"
+          docker push "$image:latest"
